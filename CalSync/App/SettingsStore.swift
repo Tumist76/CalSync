@@ -7,7 +7,7 @@
 
 import Foundation
 
-nonisolated protocol SettingsStore: AnyObject {
+nonisolated protocol SettingsStore: AnyObject, Sendable {
     var sourceCalendarId: String? { get set }
     var childCalendarId: String? { get set }
     var daysBack: Int { get set }
@@ -17,9 +17,12 @@ nonisolated protocol SettingsStore: AnyObject {
     var canceledTitlePrefixes: [String] { get set }
     var isAutoSyncEnabled: Bool { get set }
     var autoSyncIntervalMinutes: Int { get set }
+    var isMeetingCueEnabled: Bool { get set }
+    var meetingCueAudioSettings: MeetingCueAudioSettings? { get set }
+    var meetingCueApplicationSelection: MeetingCueApplicationSelection? { get set }
 }
 
-nonisolated final class UserDefaultsSettingsStore: SettingsStore {
+nonisolated final class UserDefaultsSettingsStore: SettingsStore, @unchecked Sendable {
     static let defaultDaysBack = 30
     static let defaultDaysForward = 90
     static let defaultExcludeCanceledEventsByStatus = false
@@ -27,6 +30,7 @@ nonisolated final class UserDefaultsSettingsStore: SettingsStore {
     static let defaultCanceledTitlePrefixes = CanceledTitlePrefixRules.defaultPrefixes
     static let defaultIsAutoSyncEnabled = true
     static let defaultAutoSyncIntervalMinutes = 15
+    static let defaultIsMeetingCueEnabled = true
     static let autoSyncIntervalMinutesRange = 1...1_440
 
     private enum Key {
@@ -39,6 +43,19 @@ nonisolated final class UserDefaultsSettingsStore: SettingsStore {
         static let canceledTitlePrefixes = "settings.canceledTitlePrefixes"
         static let isAutoSyncEnabled = "settings.autoSyncEnabled"
         static let autoSyncIntervalMinutes = "settings.autoSyncIntervalMinutes"
+        static let meetingCueAudioBookmark = "settings.meetingCue.audioBookmark"
+        static let meetingCueAudioDisplayName = "settings.meetingCue.audioDisplayName"
+        static let meetingCueAudioAssetDuration = "settings.meetingCue.audioAssetDuration"
+        static let meetingCueAudioClipStart = "settings.meetingCue.audioClipStart"
+        static let meetingCueAudioClipEnd = "settings.meetingCue.audioClipEnd"
+        static let meetingCueAudioVolume = "settings.meetingCue.audioVolume"
+        static let meetingCueApplicationBookmark =
+            "settings.meetingCue.applicationBookmark"
+        static let meetingCueApplicationBundleIdentifier =
+            "settings.meetingCue.applicationBundleIdentifier"
+        static let meetingCueApplicationDisplayName =
+            "settings.meetingCue.applicationDisplayName"
+        static let isMeetingCueEnabled = "settings.meetingCue.enabled"
     }
 
     private let userDefaults: UserDefaults
@@ -140,6 +157,113 @@ nonisolated final class UserDefaultsSettingsStore: SettingsStore {
         }
     }
 
+    var meetingCueAudioSettings: MeetingCueAudioSettings? {
+        get {
+            guard
+                let bookmarkData = userDefaults.data(
+                    forKey: Key.meetingCueAudioBookmark
+                ),
+                let displayName = nonEmptyString(
+                    forKey: Key.meetingCueAudioDisplayName
+                ),
+                userDefaults.object(forKey: Key.meetingCueAudioAssetDuration) != nil,
+                userDefaults.object(forKey: Key.meetingCueAudioClipStart) != nil,
+                userDefaults.object(forKey: Key.meetingCueAudioClipEnd) != nil
+            else {
+                return nil
+            }
+
+            return MeetingCueAudioSettings(
+                source: .securityScopedBookmark(bookmarkData),
+                displayName: displayName,
+                assetDuration: userDefaults.double(forKey: Key.meetingCueAudioAssetDuration),
+                clipStart: userDefaults.double(forKey: Key.meetingCueAudioClipStart),
+                clipEnd: userDefaults.double(forKey: Key.meetingCueAudioClipEnd),
+                volume: storedMeetingCueVolume
+            )
+        }
+        set {
+            guard let newValue else {
+                userDefaults.removeObject(forKey: Key.meetingCueAudioBookmark)
+                userDefaults.removeObject(forKey: Key.meetingCueAudioDisplayName)
+                userDefaults.removeObject(forKey: Key.meetingCueAudioAssetDuration)
+                userDefaults.removeObject(forKey: Key.meetingCueAudioClipStart)
+                userDefaults.removeObject(forKey: Key.meetingCueAudioClipEnd)
+                userDefaults.removeObject(forKey: Key.meetingCueAudioVolume)
+                return
+            }
+            switch newValue.source {
+            case .securityScopedBookmark(let bookmarkData):
+                userDefaults.set(
+                    bookmarkData,
+                    forKey: Key.meetingCueAudioBookmark
+                )
+            }
+            userDefaults.set(newValue.displayName, forKey: Key.meetingCueAudioDisplayName)
+            userDefaults.set(newValue.assetDuration, forKey: Key.meetingCueAudioAssetDuration)
+            userDefaults.set(newValue.clipStart, forKey: Key.meetingCueAudioClipStart)
+            userDefaults.set(newValue.clipEnd, forKey: Key.meetingCueAudioClipEnd)
+            userDefaults.set(newValue.volume, forKey: Key.meetingCueAudioVolume)
+        }
+    }
+
+    var isMeetingCueEnabled: Bool {
+        get {
+            guard userDefaults.object(forKey: Key.isMeetingCueEnabled) != nil else {
+                return Self.defaultIsMeetingCueEnabled
+            }
+            return userDefaults.bool(forKey: Key.isMeetingCueEnabled)
+        }
+        set { userDefaults.set(newValue, forKey: Key.isMeetingCueEnabled) }
+    }
+
+    var meetingCueApplicationSelection: MeetingCueApplicationSelection? {
+        get {
+            guard
+                let bookmarkData = userDefaults.data(
+                    forKey: Key.meetingCueApplicationBookmark
+                ),
+                let bundleIdentifier = nonEmptyString(
+                    forKey: Key.meetingCueApplicationBundleIdentifier
+                ),
+                let displayName = nonEmptyString(
+                    forKey: Key.meetingCueApplicationDisplayName
+                )
+            else {
+                return nil
+            }
+            return MeetingCueApplicationSelection(
+                bookmarkData: bookmarkData,
+                bundleIdentifier: bundleIdentifier,
+                displayName: displayName
+            )
+        }
+        set {
+            guard let newValue else {
+                userDefaults.removeObject(forKey: Key.meetingCueApplicationBookmark)
+                userDefaults.removeObject(
+                    forKey: Key.meetingCueApplicationBundleIdentifier
+                )
+                userDefaults.removeObject(
+                    forKey: Key.meetingCueApplicationDisplayName
+                )
+                return
+            }
+            userDefaults.set(
+                newValue.bookmarkData,
+                forKey: Key.meetingCueApplicationBookmark
+            )
+            userDefaults.set(
+                newValue.bundleIdentifier,
+                forKey: Key.meetingCueApplicationBundleIdentifier
+            )
+            userDefaults.set(
+                newValue.displayName,
+                forKey: Key.meetingCueApplicationDisplayName
+            )
+        }
+    }
+
     static func clampAutoSyncIntervalMinutes(_ value: Int) -> Int {
         min(
             max(value, autoSyncIntervalMinutesRange.lowerBound),
@@ -153,5 +277,23 @@ nonisolated final class UserDefaultsSettingsStore: SettingsStore {
             return
         }
         userDefaults.set(value, forKey: key)
+    }
+
+    private func nonEmptyString(forKey key: String) -> String? {
+        guard
+            let value = userDefaults.string(forKey: key)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+            !value.isEmpty
+        else {
+            return nil
+        }
+        return value
+    }
+
+    private var storedMeetingCueVolume: Float {
+        guard userDefaults.object(forKey: Key.meetingCueAudioVolume) != nil else {
+            return MeetingCueAudioSettings.defaultVolume
+        }
+        return userDefaults.float(forKey: Key.meetingCueAudioVolume)
     }
 }

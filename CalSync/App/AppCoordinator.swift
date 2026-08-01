@@ -16,7 +16,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         statusBarController = StatusBarController(
             appCoordinator: self,
-            statusPublisher: windowCoordinator.statusPublisher
+            statusPublisher: windowCoordinator.statusPublisher,
+            meetingCuePublisher: windowCoordinator.meetingCuePublisher
         )
         Task {
             await windowCoordinator.onAppStart()
@@ -28,8 +29,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     func showMainWindow() {
-        NSApp.setActivationPolicy(.regular)
         windowCoordinator.showMainWindow()
+    }
+
+    func handleStatusItemPrimaryAction() {
+        windowCoordinator.handleStatusItemPrimaryAction()
     }
 
     func syncNowFromStatusBar() {
