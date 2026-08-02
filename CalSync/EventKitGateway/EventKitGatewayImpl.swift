@@ -6,14 +6,14 @@
 //
 
 import CoreLocation
-import EventKit
+@preconcurrency import EventKit
 import Foundation
 
-final class EventKitGatewayImpl: EventKitGateway {
+actor EventKitGatewayImpl: EventKitGateway {
     private let eventStore: EKEventStore
 
-    init(eventStore: EKEventStore = EKEventStore()) {
-        self.eventStore = eventStore
+    init() {
+        eventStore = EKEventStore()
     }
 
     func requestAccess() async throws {
@@ -96,7 +96,9 @@ final class EventKitGatewayImpl: EventKitGateway {
         try eventStore.remove(event, span: .thisEvent, commit: true)
     }
 
-    func observeStoreChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject {
+    func observeStoreChanges(
+        _ handler: @escaping @Sendable () -> Void
+    ) -> any EventStoreObservation {
         let notificationCenter = NotificationCenter.default
         let observer = notificationCenter.addObserver(
             forName: .EKEventStoreChanged,
@@ -112,7 +114,7 @@ final class EventKitGatewayImpl: EventKitGateway {
     }
 }
 
-nonisolated private final class NotificationObservation {
+nonisolated private final class NotificationObservation: EventStoreObservation, @unchecked Sendable {
     private let notificationCenter: NotificationCenter
     private let observer: NSObjectProtocol
 

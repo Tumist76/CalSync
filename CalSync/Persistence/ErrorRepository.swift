@@ -8,6 +8,7 @@
 import CoreData
 import Foundation
 
+@MainActor
 final class ErrorRepository {
     private let context: NSManagedObjectContext
     private let maxStoredErrors = 20
@@ -23,34 +24,27 @@ final class ErrorRepository {
         message: String,
         context errorContext: String? = nil
     ) throws -> SyncError {
-        try context.performAndWait {
-            let error = SyncError(context: context)
-            error.id = id
-            error.timestamp = timestamp
-            error.message = message
-            error.context = errorContext
-            try saveIfNeeded()
-            try trimExcessErrorsIfNeeded(limit: maxStoredErrors)
-            return error
-        }
+        let error = SyncError(context: context)
+        error.id = id
+        error.timestamp = timestamp
+        error.message = message
+        error.context = errorContext
+        try saveIfNeeded()
+        try trimExcessErrorsIfNeeded(limit: maxStoredErrors)
+        return error
     }
 
     func fetchRecent(limit: Int) throws -> [SyncError] {
-        try context.performAndWait {
-            let request = SyncError.fetchRequest()
-            request.fetchLimit = max(limit, 0)
-            request.sortDescriptors = [NSSortDescriptor(key: "timestamp", ascending: false)]
-            return try context.fetch(request)
-        }
+        let request = SyncError.fetchRequest()
+        request.fetchLimit = max(limit, 0)
+        request.sortDescriptors = [NSSortDescriptor(key: "timestamp", ascending: false)]
+        return try context.fetch(request)
     }
 
     func deleteAll() throws {
-        try context.performAndWait {
-            let request = SyncError.fetchRequest()
-            let errors = try context.fetch(request)
-            errors.forEach(context.delete)
-            try saveIfNeeded()
-        }
+        let errors = try context.fetch(SyncError.fetchRequest())
+        errors.forEach(context.delete)
+        try saveIfNeeded()
     }
 
     private func saveIfNeeded() throws {

@@ -15,6 +15,7 @@ struct MainWindowView: View {
                     CalendarSettingsView()
                     SyncPreferencesView()
                     SyncStatusView()
+                    MeetingCueExperimentView()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(InterfaceMetrics.cardPadding)
@@ -30,5 +31,6 @@ struct MainWindowView_Previews: PreviewProvider {
     static var previews: some View {
         MainWindowView()
             .environmentObject(AppViewModel())
+            .environmentObject(MeetingCueExperimentViewModel())
     }
 }

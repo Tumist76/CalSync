@@ -59,6 +59,8 @@ verify_staged_app_bundle() {
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST")" = "$BUNDLE_ID"
   test "$(/usr/libexec/PlistBuddy -c 'Print :NSCalendarsFullAccessUsageDescription' "$INFO_PLIST")" != ""
   [[ "$signed_entitlements" == *"com.apple.security.app-sandbox"* ]]
+  [[ "$signed_entitlements" == *"com.apple.security.files.bookmarks.app-scope"* ]]
+  [[ "$signed_entitlements" == *"com.apple.security.files.user-selected.read-only"* ]]
   [[ "$signed_entitlements" == *"com.apple.security.personal-information.calendars"* ]]
   test -x "$STAGED_APP_BINARY"
 }

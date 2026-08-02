@@ -35,10 +35,11 @@ final class FakeEventKitGateway: EventKitGateway {
     private(set) var createEventCallCount = 0
     private(set) var updateEventCallCount = 0
     private(set) var deleteEventCallCount = 0
+    private(set) var observeStoreChangesCallCount = 0
     private(set) var createEventCalls: [CreateEventCall] = []
     private(set) var updateEventCalls: [UpdateEventCall] = []
     private(set) var deletedEventIds: [String] = []
-    private var storeChangeHandler: (() -> Void)?
+    private var storeChangeHandler: (@Sendable () -> Void)?
 
     func configureRecurringScenario(
         seriesEventId: String = "series-event-id",
@@ -116,7 +117,8 @@ final class FakeEventKitGateway: EventKitGateway {
         eventsById[eventId] = nil
     }
 
-    func observeStoreChanges(_ handler: @escaping () -> Void) -> AnyObject {
+    func observeStoreChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject {
+        observeStoreChangesCallCount += 1
         storeChangeHandler = handler
         return NSObject()
     }

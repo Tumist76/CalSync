@@ -185,7 +185,7 @@ final class AppViewModel: ObservableObject {
 
     func loadCalendars() async {
         do {
-            let calendars = try eventKitGateway.fetchCalendars()
+            let calendars = try await eventKitGateway.fetchCalendars()
             if lastSyncOutcome == .failed {
                 status = .error("Последняя попытка синхронизации завершилась ошибкой.")
             } else {

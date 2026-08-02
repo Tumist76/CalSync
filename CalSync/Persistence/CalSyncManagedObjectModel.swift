@@ -7,7 +7,8 @@
 
 import CoreData
 
-nonisolated enum CalSyncManagedObjectModel {
+@MainActor
+enum CalSyncManagedObjectModel {
     private static let shared = build()
 
     static func make() -> NSManagedObjectModel {
@@ -38,6 +39,26 @@ nonisolated enum CalSyncManagedObjectModel {
             attribute("lastSeenInSourceAt", type: .dateAttributeType),
             attribute("lastSyncHash", type: .stringAttributeType),
         ]
+        entity.indexes = [
+            "id",
+            "sourceEventId",
+            "sourceCalendarItemId",
+            "sourceOccurrenceDate",
+            "sourceStartLastSeen",
+        ].compactMap { propertyName in
+            guard let property = entity.propertiesByName[propertyName] else {
+                return nil
+            }
+            return NSFetchIndexDescription(
+                name: "SyncedEventLink_\(propertyName)",
+                elements: [
+                    NSFetchIndexElementDescription(
+                        property: property,
+                        collationType: .binary
+                    )
+                ]
+            )
+        }
         return entity
     }
 

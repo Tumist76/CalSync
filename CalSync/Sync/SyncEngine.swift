@@ -150,7 +150,7 @@ actor SyncEngine {
     private let syncWorkOverride: SyncWork?
     private let logger = Logger(subsystem: "CalSync", category: "SyncEngine")
 
-    private var eventStoreObserver: AnyObject?
+    private var eventStoreObserver: (any EventStoreObservation)?
     private var debounceTask: Task<Void, Never>?
     private var fallbackTask: Task<Void, Never>?
     private var deferredEventStoreChangeTask: Task<Void, Never>?
@@ -222,26 +222,26 @@ actor SyncEngine {
         await startSyncIfPossible()
     }
 
-    func configureAutoSync(isEnabled: Bool, fallbackInterval: Duration) {
+    func configureAutoSync(isEnabled: Bool, fallbackInterval: Duration) async {
         isAutoSyncEnabled = isEnabled
         if fallbackInterval > .zero {
             self.fallbackInterval = fallbackInterval
         }
 
         if isEnabled {
-            startObservingEventStoreChanges()
+            await startObservingEventStoreChanges()
             startFallbackTimer()
         } else {
             stopAutomaticSyncTasks()
         }
     }
 
-    func configureAutoSyncFromSettings() {
+    func configureAutoSyncFromSettings() async {
         let intervalMinutes = min(
             max(settings.autoSyncIntervalMinutes, 1),
             1_440
         )
-        configureAutoSync(
+        await configureAutoSync(
             isEnabled: settings.isAutoSyncEnabled,
             fallbackInterval: .seconds(Int64(intervalMinutes * 60))
         )
@@ -255,7 +255,7 @@ actor SyncEngine {
                     continue
                 }
                 do {
-                    try gateway.deleteEvent(eventId: childEventId)
+                    try await gateway.deleteEvent(eventId: childEventId)
                 } catch let gatewayError as EventKitGatewayError where gatewayError == .eventNotFound {
                     continue
                 }
@@ -279,10 +279,10 @@ actor SyncEngine {
         }
     }
 
-    func startObservingEventStoreChanges() {
+    func startObservingEventStoreChanges() async {
         guard eventStoreObserver == nil else { return }
 
-        eventStoreObserver = gateway.observeStoreChanges { [weak self] in
+        eventStoreObserver = await gateway.observeStoreChanges { [weak self] in
             guard let self else { return }
             Task {
                 await self.handleEventStoreChanged()
@@ -455,7 +455,7 @@ actor SyncEngine {
         }
 
         let calendars = try await performGatewayOperation(context: "fetchCalendars") {
-            try gateway.fetchCalendars()
+            try await gateway.fetchCalendars()
         }
         guard calendars.contains(where: { $0.id == sourceCalendarId }) else {
             throw SyncEngineError.sourceCalendarUnavailable
@@ -479,7 +479,7 @@ actor SyncEngine {
             titlePrefixes: settings.canceledTitlePrefixes
         )
         let sourceEvents = try await performGatewayOperation(context: "fetchEvents") {
-            try gateway.fetchEvents(
+            try await gateway.fetchEvents(
                 calendarId: sourceCalendarId,
                 from: window.from,
                 to: window.to
@@ -637,19 +637,25 @@ actor SyncEngine {
             if nextChildEventId.isEmpty {
                 return Optional<EventInfo>.none
             }
-            return try gateway.getEvent(byId: nextChildEventId)
+            return try await gateway.getEvent(byId: nextChildEventId)
         }
 
         if childEvent == nil {
             nextChildEventId = try await performGatewayOperation(context: "createEvent") {
-                try gateway.createEvent(in: childCalendarId, payload: mirrorPayload)
+                try await gateway.createEvent(in: childCalendarId, payload: mirrorPayload)
             }
             created += 1
-        } else if (existing?.lastSyncHash ?? "") != payloadHash {
-            try await performGatewayOperation(context: "updateEvent") {
-                try gateway.updateEvent(eventId: nextChildEventId, payload: mirrorPayload)
+        } else if let childEvent {
+            let expectedChildHash = Self.hashWritableFields(for: mirrorPayload)
+            let actualChildHash = Self.hashWritableFields(
+                for: Self.makeMirrorPayload(from: childEvent)
+            )
+            if actualChildHash != expectedChildHash {
+                try await performGatewayOperation(context: "updateEvent") {
+                    try await gateway.updateEvent(eventId: nextChildEventId, payload: mirrorPayload)
+                }
+                updated += 1
             }
-            updated += 1
         }
 
         try await upsertLink(
@@ -686,7 +692,7 @@ actor SyncEngine {
             return nil
         }
         return try await performGatewayOperation(context: "getSourceEvent") {
-            try gateway.getEvent(byId: sourceEventId)
+            try await gateway.getEvent(byId: sourceEventId)
         }
     }
 
@@ -767,7 +773,7 @@ actor SyncEngine {
     private func deleteLinkAndChildEventIfNeeded(_ link: LinkState) async throws {
         if let childEventId = link.childEventId, !childEventId.isEmpty {
             try await performGatewayOperation(context: "deleteEvent") {
-                try gateway.deleteEvent(eventId: childEventId)
+                try await gateway.deleteEvent(eventId: childEventId)
             }
         }
 
@@ -781,10 +787,10 @@ actor SyncEngine {
 
     private func performGatewayOperation<T>(
         context: String,
-        _ operation: () throws -> T
+        _ operation: () async throws -> T
     ) async throws -> T {
         do {
-            return try operation()
+            return try await operation()
         } catch {
             await persistSyncErrorIfNeeded(error, context: context)
             throw error
@@ -889,44 +895,73 @@ actor SyncEngine {
     }
 
     nonisolated static func hashKeyFields(for payload: EventInfo) -> String {
-        var fields: [String] = []
-        fields.append(payload.title)
-        fields.append(payload.notes ?? "")
-        fields.append(payload.location ?? "")
+        hashFields(for: payload, includeStatus: true)
+    }
 
-        if let structuredLocation = payload.structuredLocation {
-            fields.append(structuredLocation.title)
-            fields.append(String(structuredLocation.latitude ?? 0))
-            fields.append(String(structuredLocation.longitude ?? 0))
-            fields.append(String(structuredLocation.radius ?? 0))
-        } else {
-            fields.append("")
-        }
+    nonisolated private static func hashWritableFields(for payload: EventInfo) -> String {
+        hashFields(for: payload, includeStatus: false)
+    }
 
-        fields.append(String(payload.startDate.timeIntervalSince1970))
-        fields.append(String(payload.endDate.timeIntervalSince1970))
-        fields.append(payload.isAllDay ? "1" : "0")
-        fields.append(payload.timeZone?.identifier ?? "")
-        fields.append(payload.availability.rawValue)
-        fields.append(payload.status.rawValue)
-        fields.append(payload.url?.absoluteString ?? "")
+    nonisolated private static func hashFields(
+        for payload: EventInfo,
+        includeStatus: Bool
+    ) -> String {
+        var encodedFields = Data()
 
-        for alarm in payload.alarms {
-            fields.append(String(alarm.absoluteDate?.timeIntervalSince1970 ?? 0))
-            fields.append(String(alarm.relativeOffset ?? 0))
-            if let structuredLocation = alarm.structuredLocation {
-                fields.append(structuredLocation.title)
-                fields.append(String(structuredLocation.latitude ?? 0))
-                fields.append(String(structuredLocation.longitude ?? 0))
-                fields.append(String(structuredLocation.radius ?? 0))
-            } else {
-                fields.append("")
+        func appendField(_ value: String?) {
+            guard let value else {
+                encodedFields.append(0)
+                return
             }
-            fields.append(alarm.proximity.rawValue)
+            encodedFields.append(1)
+            let bytes = value.utf8
+            var length = UInt64(bytes.count).bigEndian
+            withUnsafeBytes(of: &length) {
+                encodedFields.append(contentsOf: $0)
+            }
+            encodedFields.append(contentsOf: bytes)
         }
 
-        let digest = SHA256.hash(data: Data(fields.joined(separator: "|").utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        func appendLocation(_ location: StructuredLocationInfo?) {
+            appendField(location?.title)
+            appendField(location?.latitude.map { String($0) })
+            appendField(location?.longitude.map { String($0) })
+            appendField(location?.radius.map { String($0) })
+        }
+
+        appendField(payload.title)
+        appendField(payload.notes)
+        appendField(payload.location)
+        appendLocation(payload.structuredLocation)
+        appendField(String(payload.startDate.timeIntervalSince1970))
+        appendField(String(payload.endDate.timeIntervalSince1970))
+        appendField(payload.isAllDay ? "1" : "0")
+        appendField(payload.timeZone?.identifier)
+        appendField(payload.availability.rawValue)
+        if includeStatus {
+            // EKEvent.status is read-only, so it is tracked as source metadata but
+            // excluded when checking whether a writable Child field was edited.
+            appendField(payload.status.rawValue)
+        }
+        appendField(payload.url?.absoluteString)
+
+        appendField(String(payload.alarms.count))
+        for alarm in payload.alarms {
+            appendField(alarm.absoluteDate.map { String($0.timeIntervalSince1970) })
+            appendField(alarm.relativeOffset.map { String($0) })
+            appendLocation(alarm.structuredLocation)
+            appendField(alarm.proximity.rawValue)
+        }
+
+        let digest = SHA256.hash(data: encodedFields)
+        let alphabet = Array("0123456789abcdef".utf8)
+        var hexadecimal = [UInt8]()
+        hexadecimal.reserveCapacity(64)
+        for byte in digest {
+            hexadecimal.append(alphabet[Int(byte >> 4)])
+            hexadecimal.append(alphabet[Int(byte & 0x0f)])
+        }
+        return String(decoding: hexadecimal, as: UTF8.self)
     }
 
     nonisolated static func computeWindow(

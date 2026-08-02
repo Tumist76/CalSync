@@ -52,6 +52,7 @@ nonisolated struct SyncedEventLinkPayload: Sendable {
     var lastSyncHash: String
 }
 
+@MainActor
 final class LinkRepository {
     private let context: NSManagedObjectContext
 
@@ -61,85 +62,67 @@ final class LinkRepository {
 
     @discardableResult
     func create(_ payload: SyncedEventLinkPayload) throws -> SyncedEventLink {
-        try context.performAndWait {
-            let link = SyncedEventLink(context: context)
-            apply(payload, to: link)
-            try saveIfNeeded()
-            return link
-        }
+        let link = SyncedEventLink(context: context)
+        apply(payload, to: link)
+        try saveIfNeeded()
+        return link
     }
 
     func fetch(id: UUID) throws -> SyncedEventLink? {
-        try context.performAndWait {
-            let request = SyncedEventLink.fetchRequest()
-            request.fetchLimit = 1
-            request.predicate = NSPredicate(format: "id == %@", id as CVarArg)
-            return try context.fetch(request).first
-        }
+        let request = SyncedEventLink.fetchRequest()
+        request.fetchLimit = 1
+        request.predicate = NSPredicate(format: "id == %@", id as CVarArg)
+        return try context.fetch(request).first
     }
 
     func fetchAll() throws -> [SyncedEventLink] {
-        try context.performAndWait {
-            let request = SyncedEventLink.fetchRequest()
-            return try context.fetch(request)
-        }
+        try context.fetch(SyncedEventLink.fetchRequest())
     }
 
     func deleteAll() throws {
-        try context.performAndWait {
-            let request = SyncedEventLink.fetchRequest()
-            let links = try context.fetch(request)
-            links.forEach(context.delete)
-            try saveIfNeeded()
-        }
+        let links = try context.fetch(SyncedEventLink.fetchRequest())
+        links.forEach(context.delete)
+        try saveIfNeeded()
     }
 
     @discardableResult
     func update(id: UUID, payload: SyncedEventLinkPayload) throws -> SyncedEventLink? {
-        try context.performAndWait {
-            guard let link = try fetchInternal(id: id) else {
-                return nil
-            }
-            apply(payload, to: link)
-            try saveIfNeeded()
-            return link
+        guard let link = try fetchInternal(id: id) else {
+            return nil
         }
+        apply(payload, to: link)
+        try saveIfNeeded()
+        return link
     }
 
     func delete(id: UUID) throws {
-        try context.performAndWait {
-            guard let link = try fetchInternal(id: id) else {
-                return
-            }
-            context.delete(link)
-            try saveIfNeeded()
+        guard let link = try fetchInternal(id: id) else {
+            return
         }
+        context.delete(link)
+        try saveIfNeeded()
     }
 
     func findBySourceEventId(_ sourceEventId: String) throws -> SyncedEventLink? {
-        try context.performAndWait {
-            let request = SyncedEventLink.fetchRequest()
-            request.fetchLimit = 1
-            request.predicate = NSPredicate(format: "sourceEventId == %@", sourceEventId)
-            return try context.fetch(request).first
-        }
+        let request = SyncedEventLink.fetchRequest()
+        request.fetchLimit = 1
+        request.predicate = NSPredicate(format: "sourceEventId == %@", sourceEventId)
+        return try context.fetch(request).first
     }
 
     func findByFallbackKey(_ key: SourceFallbackKey) throws -> SyncedEventLink? {
-        try context.performAndWait {
-            let request = SyncedEventLink.fetchRequest()
-            request.fetchLimit = 1
-            request.predicate = NSPredicate(
-                format: """
-                sourceCalendarItemId == %@ AND \
-                ((sourceOccurrenceDate == %@) OR (sourceOccurrenceDate == NIL AND sourceStartLastSeen == %@))
-                """,
-                key.sourceCalendarItemId,
-                key.sourceDate as CVarArg,
-                key.sourceDate as CVarArg
-            )
-            return try context.fetch(request).first
-        }
+        let request = SyncedEventLink.fetchRequest()
+        request.fetchLimit = 1
+        request.predicate = NSPredicate(
+            format: """
+            sourceCalendarItemId == %@ AND \
+            ((sourceOccurrenceDate == %@) OR (sourceOccurrenceDate == NIL AND sourceStartLastSeen == %@))
+            """,
+            key.sourceCalendarItemId,
+            key.sourceDate as CVarArg,
+            key.sourceDate as CVarArg
+        )
+        return try context.fetch(request).first
     }
 
     func findLink(for sourceEvent: EventInfo) throws -> SyncedEventLink? {
